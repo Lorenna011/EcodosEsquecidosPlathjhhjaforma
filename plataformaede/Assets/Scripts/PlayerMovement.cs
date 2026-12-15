@@ -238,7 +238,7 @@ public class PlayerMovement : MonoBehaviour
 
     void Atacar()
     {
-        if (Input.GetKeyDown(KeyCode.Z) && Time.time >= proximoAtaquePermitido)
+        if (Input.GetKeyDown(KeyCode.Y) && Time.time >= proximoAtaquePermitido)
         {
             proximoAtaquePermitido = Time.time + tempoRecargaAtaque;
 
@@ -263,7 +263,6 @@ public class PlayerMovement : MonoBehaviour
         }
     }
 
-   
     public void AplicarDanoAtaque()
     {
         if (pontoAtaque == null)
