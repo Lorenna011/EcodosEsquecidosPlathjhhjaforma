@@ -84,6 +84,9 @@ public class PlayerMovement : MonoBehaviour
     public Transform checkpointAtual;
 
     private float moveX;
+    private int groundLayerIndex = -1;
+    private int airCombatLayerIndex = -1;
+    
     private bool isGrounded;
     private bool wasGrounded;
 
@@ -108,12 +111,42 @@ public class PlayerMovement : MonoBehaviour
 
         if (vidaUI != null)
             vidaUI.AtualizarVida(vidasRestantes);
+
+        // Recupera os índices das camadas do Animator.
+        groundLayerIndex = anim.GetLayerIndex("GroundLayer");
+        airCombatLayerIndex = anim.GetLayerIndex("Air Combat Layer");
+
+        // Verifica se as camadas foram configuradas corretamente.
+        if (groundLayerIndex == -1)
+            Debug.LogError("A camada GroundLayer não foi encontrada no Animator!");
+
+        if (airCombatLayerIndex == -1)
+            Debug.LogError("A camada Air Combat Layer não foi encontrada no Animator!");
+
+        // Inicializa o estado do chão.
+        isGrounded = VerificarChao();
+        estavaNoChao = isGrounded;
+
+        AtualizarCamadasCombate();
     }
 
     void Update()
     {
         if (morto)
             return;
+
+        // if (isGrounded)
+        // {
+        //     anim.SetLayerWeight(anim.GetLayerIndex("GroundLayer"), 1f);
+        //     anim.SetLayerWeight(anim.GetLayerIndex("Air Combat Layer"), 0f);
+        // }
+        // else
+        // {
+        //     anim.SetLayerWeight(anim.GetLayerIndex("GroundLayer"), 0f);
+        //     anim.SetLayerWeight(anim.GetLayerIndex("Air Combat Layer"), 1f);
+        // }
+        
+        AtualizarCamadasCombate();
 
         moveX = Input.GetAxisRaw("Horizontal");
 
@@ -141,7 +174,6 @@ public class PlayerMovement : MonoBehaviour
         bool estaSubindo = !isGrounded && velocidadeY > 0.05f;
         bool estaDescendo = !isGrounded && velocidadeY < -0.05f;
 
-        anim.SetBool("pulo", estaSubindo);
         anim.SetBool("aterrissando", estaDescendo);
 
         if (isGrounded && !estavaNoChao)
@@ -152,7 +184,6 @@ public class PlayerMovement : MonoBehaviour
 
         estavaNoChao = isGrounded;
 
-        
         noGelo = false;
 
         if (isGrounded && colliderGelo != null)
@@ -175,17 +206,17 @@ public class PlayerMovement : MonoBehaviour
 
         if (Input.GetKeyDown(KeyCode.Space) && isGrounded)
         {
+            
+            anim.SetLayerWeight(anim.GetLayerIndex("GroundLayer"), 0f);
+            anim.SetLayerWeight(anim.GetLayerIndex("Air Combat Layer"), 1f);
+            anim.SetBool("pulo", estaSubindo);
             rb.linearVelocity = new Vector2(
                 rb.linearVelocity.x,
                 jumpForce
             );
 
-            
-
             audioSource.PlayOneShot(somPulo, volumePulo);
         }
-
-        
 
         wasGrounded = isGrounded;
 
@@ -236,34 +267,134 @@ public class PlayerMovement : MonoBehaviour
         );
     }
 
-    void Atacar()
+    private bool VerificarChao()
     {
-        if (Input.GetKeyDown(KeyCode.Z) && Time.time >= proximoAtaquePermitido)
+        if (groundCheck == null)
+            return false;
+
+        return Physics2D.OverlapCircle(
+            groundCheck.position,
+            groundCheckRadius,
+            groundLayer
+        ) != null;
+    }
+
+    private void AtualizarCamadasCombate()
+    {
+        // Personagem no chão:
+        // ativa GroundLayer e desativa Air Combat Layer.
+
+        // Personagem no ar:
+        // desativa GroundLayer e ativa Air Combat Layer.
+
+        if (groundLayerIndex >= 0)
         {
-            proximoAtaquePermitido = Time.time + tempoRecargaAtaque;
+            anim.SetLayerWeight(groundLayerIndex, isGrounded ? 1f : 0f);
+        }
 
-            proximoAtaqueEh2 = !proximoAtaqueEh2;
+        if (airCombatLayerIndex >= 0)
+        {
+            anim.SetLayerWeight(airCombatLayerIndex, isGrounded ? 0f : 1f);
+        }
+    }
 
-            if (proximoAtaqueEh2)
-            {
-                anim.ResetTrigger("atacando");
-                anim.SetTrigger("atacando2");
-            }
-            else
-            {
-                anim.ResetTrigger("atacando2");
-                anim.SetTrigger("atacando");
-            }
+    private void AtualizarEstadoGelo()
+    {
+        noGelo = false;
 
-            // Som da espada
-            if (somAtaque != null && audioSource != null)
+        if (!isGrounded || colliderGelo == null || groundCheck == null)
+            return;
+
+        Collider2D[] chaoAbaixo = Physics2D.OverlapCircleAll(
+            groundCheck.position,
+            groundCheckRadius
+        );
+
+        foreach (Collider2D col in chaoAbaixo)
+        {
+            if (col == colliderGelo)
             {
-                audioSource.PlayOneShot(somAtaque, volumeAtaque);
+                noGelo = true;
+                break;
             }
         }
     }
 
-   
+    void Atacar()
+    {
+        // Verifica se o jogador pressionou a tecla de ataque.
+        if (!Input.GetKeyDown(KeyCode.Z))
+            return;
+
+        // Verifica o cooldown.
+        if (Time.time < proximoAtaquePermitido)
+            return;
+
+        if (morto)
+            return;
+
+        // Atualiza o cooldown.
+        proximoAtaquePermitido = Time.time + tempoRecargaAtaque;
+
+        // Determina qual ataque da sequência será executado.
+        bool usarSegundoAtaque = proximoAtaqueEh2;
+
+        // Alterna para o próximo ataque.
+        proximoAtaqueEh2 = !proximoAtaqueEh2;
+
+        // Limpa possíveis triggers anteriores.
+        ResetarTriggersAtaque();
+
+        // Seleciona o ataque conforme o estado do personagem.
+        if (isGrounded)
+        {
+            ExecutarAtaqueTerrestre(usarSegundoAtaque);
+        }
+        else
+        {
+            ExecutarAtaqueAereo(usarSegundoAtaque);
+        }
+
+        // Reproduz o som do ataque.
+        if (somAtaque != null && audioSource != null)
+        {
+            audioSource.PlayOneShot(somAtaque, volumeAtaque);
+        }
+    }
+
+    private void ExecutarAtaqueTerrestre(bool segundoAtaque)
+    {
+        if (segundoAtaque)
+        {
+            anim.SetTrigger("atacando2");
+        }
+        else
+        {
+            anim.SetTrigger("atacando");
+        }
+    }
+
+    private void ResetarTriggersAtaque()
+    {
+        anim.ResetTrigger("PuloAtaque1");
+        anim.ResetTrigger("dipperAtaquePulo2");
+
+        anim.ResetTrigger("atacando");
+        anim.ResetTrigger("atacando2");
+    }
+
+    private void ExecutarAtaqueAereo(bool segundoAtaque)
+    {
+        if (segundoAtaque)
+        {
+            anim.SetTrigger("atacando2");
+        }
+        else
+        {
+            anim.SetTrigger("atacando");
+        }
+    }
+
     public void AplicarDanoAtaque()
     {
         if (pontoAtaque == null)
@@ -472,7 +603,7 @@ public class PlayerMovement : MonoBehaviour
         checkpointAtual = novoCheckpoint;
         Debug.Log("Checkpoint salvo: " + novoCheckpoint.name);
     }
-    
+
     
     public void ReiniciarNoCheckpoint()
     {
